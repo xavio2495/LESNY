@@ -1,0 +1,138 @@
+<div data-align="center">
+  <h3>TAD</h3>
+  <h1>Took A Detour</h1>
+  <p>
+    A fastest-path routing algorithm on city road graphs using non-uniform speed
+    modelling based on turns, road width, and curvature.
+  </p>
+</div>
+<p><br /></p>
+<h3 data-number="1" id="description">
+  <span class="header-section-number">1</span> Description
+</h3>
+<p>
+  TAD (Took a Detour) is a high-fidelity pathfinding algorithm that proves the
+  shortest path isn’t always the fastest. Unlike standard GPS algorithms that
+  rely on static speed limits, TAD uses kinodynamic path planning to calculate
+  the fastest route based on vehicle acceleration, braking capabilities, road
+  width, and junction geometry.
+</p>
+<h3 data-number="2" id="key-features">
+  <span class="header-section-number">2</span> Key Features
+</h3>
+<ul>
+  <li>
+    Physics-Based Weighting: Calculates
+    <span class="math inline"
+      ><em>V</em><sub><em>m</em><em>a</em><em>x</em></sub></span
+    >
+    for every turn using the relationship between road width and turning radius.
+  </li>
+  <li>
+    Kinodynamic Constraints: Users can input specific Acceleration and
+    Deceleration rates to see how different vehicles (e.g., a sports car vs. a
+    heavy truck) choose different “fastest” paths.
+  </li>
+  <li>
+    Width-Aware Routing: Factors in “Effective Radius” (<span
+      class="math inline"
+      ><em>R</em><sub><em>e</em><em>f</em><em>f</em></sub></span
+    >); wider roads allow for “clipping the apex,” enabling higher speeds
+    through junctions.
+  </li>
+  <li>
+    State-Based Dijkstra: A modified search algorithm that tracks entry-velocity
+    to accurately penalize “momentum loss” at sharp corners.
+  </li>
+</ul>
+<h3 data-number="3" id="logic">
+  <span class="header-section-number">3</span> Logic
+</h3>
+<h4 data-number="3.1" id="the-geometry-of-the-apex">
+  <span class="header-section-number">3.1</span>
+  <strong>1. The Geometry of the “Apex”</strong>
+</h4>
+<p>
+  TAD assumes drivers don’t turn at sharp 90° angles but follow a curved arc. A
+  wider road allows for a shallower arc due to a larger radius. We calculate the
+  Effective Radius (<span class="math inline"
+    ><em>R</em><sub><em>e</em><em>f</em><em>f</em></sub></span
+  >) at a junction using the deflection angle (<span class="math inline"
+    ><em>θ</em></span
+  >) and the available road width (<span class="math inline"><em>W</em></span
+  >):
+</p>
+<p>
+  <span class="math display"
+    >$$R_{eff} \approx \frac{W}{\sin(\frac{\theta}{2})}$$</span
+  >
+</p>
+<p>
+  The maximum safe velocity through that junction (<span class="math inline"
+    ><em>V</em><sub><em>t</em><em>u</em><em>r</em><em>n</em></sub></span
+  >) is then constrained by the centripetal friction limit (<span
+    class="math inline"
+    ><em>μ</em> ≈ 0.7</span
+  >):
+</p>
+<p>
+  <span class="math display"
+    >$$V_{turn} = \min(V_{limit}, \sqrt{\mu \cdot g \cdot R_{eff}})$$</span
+  >
+</p>
+<h4 data-number="3.2" id="momentum-aware-edge-weighting">
+  <span class="header-section-number">3.2</span>
+  <strong>2. Momentum-Aware Edge Weighting</strong>
+</h4>
+<p>
+  Unlike standard Dijkstra where edge weights are static, TAD weights are
+  dynamic. The cost of an edge depends on the vehicle’s speed at the start of
+  that edge. The algorithm simulates three distinct phases for every segment:
+</p>
+<ul>
+  <li>
+    <strong>Phase A:</strong> The Deceleration Zone: If the entry speed is
+    higher than the upcoming
+    <span class="math inline"
+      ><em>V</em><sub><em>t</em><em>u</em><em>r</em><em>n</em></sub></span
+    >, TAD calculates the time (<span class="math inline"
+      ><em>t</em><sub><em>d</em></sub></span
+    >) and distance (<span class="math inline"
+      ><em>d</em><sub><em>d</em></sub></span
+    >) required to brake.
+  </li>
+  <li>
+    <strong>Phase B:</strong> The Recovery Zone: After the turn, TAD calculates
+    the time (<span class="math inline"
+      ><em>t</em><sub><em>a</em></sub></span
+    >) and distance (<span class="math inline"
+      ><em>d</em><sub><em>a</em></sub></span
+    >) required to accelerate back to the road’s speed limit (60mph).
+  </li>
+  <li>
+    <strong>Phase C:</strong> The Cruise Zone: If there is remaining distance in
+    the segment, the time spent at top speed is added.
+  </li>
+</ul>
+<p>
+  <strong>The Result:</strong> A 100-meter <em>“shortcut”</em> with two sharp
+  turns might be assigned a higher time cost than a 200-meter curved “detour”
+  because the shortcut forces the vehicle to spend ~60% of its time in the
+  high-cost Deceleration and Recovery phases.
+</p>
+<h3 data-number="4" id="state-space-expansion">
+  <span class="header-section-number">4</span>
+  <strong>3. State-Space Expansion</strong>
+</h3>
+<p>
+  Because the speed at a junction depends on the angle of the turn, the
+  algorithm must know where the vehicle is coming from. TAD transforms a
+  standard Point-Graph into a State-Graph:
+</p>
+<p>Standard Node: <code>Intersection_A</code></p>
+<p>TAD State: <code>(Intersection_A, Incoming_Heading_Vector)</code></p>
+<p>
+  This allows the algorithm to distinguish between a
+  <em>“Straight-Through”</em> move (low penalty) and a <em>“U-Turn”</em> move
+  (maximum penalty) at the exact same physical node.
+</p>
