@@ -1,9 +1,11 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import FileDrop from "$lib/components/FileDrop.svelte";
+  import TemplateManager from "$lib/components/TemplateManager.svelte";
 
   let pandocVersion = $state<string | null>(null);
   let pandocError = $state<string | null>(null);
+  let showTemplates = $state(false);
 
   async function checkPandoc() {
     try {
@@ -26,7 +28,7 @@
       <h1 class="text-4xl font-bold text-gray-800 mb-2">LESNY</h1>
       <p class="text-xl text-gray-600">Pandoc GUI for Academia</p>
       
-      <div class="mt-4">
+      <div class="mt-4 flex justify-center items-center gap-4">
         {#if pandocVersion}
           <div class="inline-flex items-center gap-2 px-4 py-2 bg-green-100 text-green-800 rounded-lg">
             <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
@@ -46,8 +48,23 @@
             <span class="text-sm">Checking Pandoc...</span>
           </div>
         {/if}
+        
+        <button
+          class="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition"
+          onclick={() => showTemplates = !showTemplates}
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+          </svg>
+          <span class="text-sm">{showTemplates ? 'Hide' : 'Manage'} Templates</span>
+        </button>
       </div>
     </header>
+
+    {#if showTemplates}
+      <TemplateManager />
+      <div class="mt-8"></div>
+    {/if}
 
     <FileDrop />
 

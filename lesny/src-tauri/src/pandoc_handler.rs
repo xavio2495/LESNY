@@ -1,4 +1,5 @@
 use crate::errors::{LesnyError, LesnyResult};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::process::Command;
@@ -194,6 +195,32 @@ impl PandocHandler {
             options.output_path.as_ref().unwrap()
         ))
     }
+
+    /// Convert multiple documents in parallel using Rayon
+    pub fn convert_batch(options_list: Vec<ConversionOptions>) -> Vec<BatchConversionResult> {
+        options_list
+            .par_iter()
+            .map(|options| {
+                let result = Self::convert(options);
+                BatchConversionResult {
+                    input_path: options.input_path.clone(),
+                    success: result.is_ok(),
+                    message: match result {
+                        Ok(msg) => msg,
+                        Err(e) => e.to_string(),
+                    },
+                }
+            })
+            .collect()
+    }
+}
+
+/// Result of a single conversion in a batch
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchConversionResult {
+    pub input_path: String,
+    pub success: bool,
+    pub message: String,
 }
 
 #[cfg(test)]
