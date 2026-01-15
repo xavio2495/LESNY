@@ -9,6 +9,10 @@ pub enum LesnyError {
     PandocExecutionFailed(String),
     /// Invalid Pandoc version
     InvalidPandocVersion(String),
+    /// Typst binary not found on system
+    TypstNotFound,
+    /// Typst execution failed
+    TypstExecutionFailed(String),
     /// File system error (read/write)
     FileSystemError(String),
     /// IO error wrapper
@@ -26,6 +30,12 @@ impl fmt::Display for LesnyError {
             }
             LesnyError::InvalidPandocVersion(version) => {
                 write!(f, "Unsupported Pandoc version: {}. Please update to the latest version.", version)
+            }
+            LesnyError::TypstNotFound => {
+                write!(f, "Typst not found. Please install Typst from https://typst.app/")
+            }
+            LesnyError::TypstExecutionFailed(msg) => {
+                write!(f, "Typst conversion failed: {}", msg)
             }
             LesnyError::FileSystemError(msg) => {
                 write!(f, "File system error: {}", msg)

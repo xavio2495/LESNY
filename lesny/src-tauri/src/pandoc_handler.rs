@@ -45,6 +45,12 @@ pub struct ConversionOptions {
     pub enable_toc: bool,
     pub enable_citations: bool,
     pub numbered_sections: bool,
+    pub smart_typography: bool,
+    pub standalone: bool,
+    pub bibliography_path: Option<String>,
+    pub csl_path: Option<String>,
+    pub metadata_title: Option<String>,
+    pub metadata_author: Option<String>,
 }
 
 impl ConversionOptions {
@@ -102,6 +108,40 @@ impl ConversionOptions {
             args.push("-N".to_string());
         }
 
+        // Smart typography
+        if self.smart_typography {
+            args.push("--smart".to_string());
+        }
+
+        // Standalone mode
+        if self.standalone {
+            args.push("-s".to_string());
+        }
+
+        // Bibliography
+        if let Some(bib) = &self.bibliography_path {
+            args.push("--bibliography".to_string());
+            args.push(bib.clone());
+        }
+
+        // CSL style
+        if let Some(csl) = &self.csl_path {
+            args.push("--csl".to_string());
+            args.push(csl.clone());
+        }
+
+        // Metadata: title
+        if let Some(title) = &self.metadata_title {
+            args.push("-M".to_string());
+            args.push(format!("title={}", title));
+        }
+
+        // Metadata: author
+        if let Some(author) = &self.metadata_author {
+            args.push("-M".to_string());
+            args.push(format!("author={}", author));
+        }
+
         // Template
         if let Some(template) = &self.template_path {
             args.push("--template".to_string());
@@ -121,6 +161,12 @@ impl ConversionOptions {
         }
 
         args
+    }
+
+    /// Get a preview of the Pandoc command that will be executed
+    pub fn preview_command(&self, pandoc_path: &str) -> String {
+        let args = self.build_pandoc_args();
+        format!("{} {}", pandoc_path, args.join(" "))
     }
 }
 

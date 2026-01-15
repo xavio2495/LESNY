@@ -11,6 +11,18 @@
     enable_toc: boolean;
     enable_citations: boolean;
     numbered_sections: boolean;
+    smart_typography: boolean;
+    standalone: boolean;
+    bibliography_path?: string;
+    csl_path?: string;
+    metadata_title?: string;
+    metadata_author?: string;
+  }
+
+  interface TypstConversionOptions {
+    input_path: string;
+    output_path?: string;
+    template_path?: string;
   }
 
   interface BatchResult {
@@ -35,14 +47,22 @@
   let selectedFiles = $state<string[]>([]);
   let conversionQueue = $state<QueueItem[]>([]);
   let outputFormat = $state<"html" | "pdf" | "docx">("html");
+  let pdfEngine = $state<"pandoc" | "typst">("pandoc");
   let enableToc = $state(false);
   let enableCitations = $state(false);
   let numberedSections = $state(false);
+  let smartTypography = $state(false);
+  let standalone = $state(false);
+  let metadataTitle = $state("");
+  let metadataAuthor = $state("");
+  let bibliographyFile = $state<string>("");
+  let cslFile = $state<string>("");
   let selectedTemplate = $state<string>("");
   let availableTemplates = $state<Template[]>([]);
   let converting = $state(false);
   let conversionResult = $state<string | null>(null);
   let htmlPreview = $state<string | null>(null);
+  let commandPreview = $state<string | null>(null);
   let error = $state<string | null>(null);
   let isDragging = $state(false);
 
@@ -59,8 +79,9 @@
       }
     } else if (outputFormat === "pdf") {
       try {
+        const templateType = pdfEngine === "typst" ? "typst" : "latex";
         const templates = await invoke<Template[]>("list_templates", {
-          templateType: "latex",
+          templateType,
         });
         availableTemplates = templates;
       } catch (err) {
@@ -110,6 +131,32 @@
     }
   }
 
+  async function selectBibliography() {
+    try {
+      const file = await open({
+        filters: [{ name: "Bibliography", extensions: ["bib"] }],
+      });
+      if (file) {
+        bibliographyFile = file as string;
+      }
+    } catch (err) {
+      error = `Failed to select bibliography: ${err}`;
+    }
+  }
+
+  async function selectCSL() {
+    try {
+      const file = await open({
+        filters: [{ name: "CSL Style", extensions: ["csl"] }],
+      });
+      if (file) {
+        cslFile = file as string;
+      }
+    } catch (err) {
+      error = `Failed to select CSL file: ${err}`;
+    }
+  }
+
   async function convertDocument() {
     if (selectedFiles.length === 0) {
       error = "Please select files first";
@@ -155,7 +202,7 @@
         let templatePath: string | undefined;
         if (selectedTemplate) {
           try {
-            const templateType = outputFormat === "html" ? "css" : "latex";
+            const templateType = outputFormat === "html" ? "css" : (pdfEngine === "typst" ? "typst" : "latex");
             templatePath = await invoke<string>("get_template_path", {
               name: selectedTemplate,
               templateType,
@@ -165,58 +212,21 @@
           }
         }
 
-        const options: ConversionOptions = {
-          input_path: filePath,
-          output_format: outputFormat,
-          output_path: outputPath,
-          template_path: templatePath,
-          filters: [],
-          enable_toc: enableToc,
-          enable_citations: enableCitations,
-          numbered_sections: numberedSections,
-        };
+        // Use Typst for PDF if selected
+        if (outputFormat === "pdf" && pdfEngine === "typst") {
+          const typstOptions: TypstConversionOptions = {
+            input_path: filePath,
+            output_path: outputPath,
+            template_path: templatePath,
+          };
 
-        conversionQueue[0].status = "processing";
-        const result = await invoke<string>("convert_document", { options });
-
-        // If HTML and no output path, result is the HTML content
-        if (outputFormat === "html" && !outputPath) {
-          htmlPreview = result;
-          conversionResult = "HTML preview generated";
-        } else {
+          conversionQueue[0].status = "processing";
+          const result = await invoke<string>("convert_with_typst", { options: typstOptions });
           conversionResult = result;
-        }
-
-        conversionQueue[0].status = "success";
-        conversionQueue[0].message = result;
-      } else {
-        // Batch conversion - always save to files
-        // Get template path if selected
-        let templatePath: string | undefined;
-        if (selectedTemplate) {
-          try {
-            const templateType = outputFormat === "html" ? "css" : "latex";
-            templatePath = await invoke<string>("get_template_path", {
-              name: selectedTemplate,
-              templateType,
-            });
-          } catch (err) {
-            console.error("Failed to get template path:", err);
-          }
-        }
-
-        const optionsList: ConversionOptions[] = [];
-
-        for (const filePath of selectedFiles) {
-          const inputFileName = filePath.split(/[\\/]/).pop() || "output";
-          const baseName = inputFileName.replace(/\.[^.]+$/, "");
-          const extension = outputFormat;
-
-          // Auto-generate output path in same directory
-          const dirPath = filePath.substring(0, filePath.lastIndexOf(/[\\/]/.exec(filePath)?.[0] || '/'));
-          const outputPath = `${dirPath}/${baseName}.${extension}`;
-
-          optionsList.push({
+          conversionQueue[0].status = "success";
+          conversionQueue[0].message = result;
+        } else {
+          const options: ConversionOptions = {
             input_path: filePath,
             output_format: outputFormat,
             output_path: outputPath,
@@ -225,22 +235,128 @@
             enable_toc: enableToc,
             enable_citations: enableCitations,
             numbered_sections: numberedSections,
-          });
+            smart_typography: smartTypography,
+            standalone: standalone,
+            bibliography_path: bibliographyFile || undefined,
+            csl_path: cslFile || undefined,
+            metadata_title: metadataTitle || undefined,
+            metadata_author: metadataAuthor || undefined,
+          };
+
+          // Generate command preview
+          try {
+            commandPreview = await invoke<string>("preview_pandoc_command", { options });
+          } catch (err) {
+            console.error("Failed to generate command preview:", err);
+          }
+
+          conversionQueue[0].status = "processing";
+          const result = await invoke<string>("convert_document", { options });
+
+          // If HTML and no output path, result is the HTML content
+          if (outputFormat === "html" && !outputPath) {
+            htmlPreview = result;
+            conversionResult = "HTML preview generated";
+          } else {
+            conversionResult = result;
+          }
+
+          conversionQueue[0].status = "success";
+          conversionQueue[0].message = result;
+        }
+      } else {
+        // Batch conversion - always save to files
+        // Get template path if selected
+        let templatePath: string | undefined;
+        if (selectedTemplate) {
+          try {
+            const templateType = outputFormat === "html" ? "css" : (pdfEngine === "typst" ? "typst" : "latex");
+            templatePath = await invoke<string>("get_template_path", {
+              name: selectedTemplate,
+              templateType,
+            });
+          } catch (err) {
+            console.error("Failed to get template path:", err);
+          }
         }
 
-        // Update all to processing
-        conversionQueue.forEach(item => item.status = "processing");
+        // Use Typst batch conversion for PDF if selected
+        if (outputFormat === "pdf" && pdfEngine === "typst") {
+          const typstOptionsList: TypstConversionOptions[] = [];
 
-        const results = await invoke<BatchResult[]>("convert_batch", { optionsList });
+          for (const filePath of selectedFiles) {
+            const inputFileName = filePath.split(/[\\/]/).pop() || "output";
+            const baseName = inputFileName.replace(/\.[^.]+$/, "");
 
-        // Update queue with results
-        results.forEach((result, index) => {
-          conversionQueue[index].status = result.success ? "success" : "error";
-          conversionQueue[index].message = result.message;
-        });
+            // Auto-generate output path in same directory
+            const dirPath = filePath.substring(0, filePath.lastIndexOf(/[\\/]/.exec(filePath)?.[0] || '/'));
+            const outputPath = `${dirPath}/${baseName}.pdf`;
 
-        const successCount = results.filter(r => r.success).length;
-        conversionResult = `Batch conversion complete: ${successCount}/${results.length} successful`;
+            typstOptionsList.push({
+              input_path: filePath,
+              output_path: outputPath,
+              template_path: templatePath,
+            });
+          }
+
+          // Update all to processing
+          conversionQueue.forEach(item => item.status = "processing");
+
+          const results = await invoke<BatchResult[]>("convert_batch_typst", { conversions: typstOptionsList });
+
+          // Update queue with results
+          results.forEach((result, index) => {
+            if (conversionQueue[index]) {
+              conversionQueue[index].status = result.success ? "success" : "error";
+              conversionQueue[index].message = result.message;
+            }
+          });
+
+          conversionResult = `Batch conversion completed: ${results.filter(r => r.success).length}/${results.length} successful`;
+        } else {
+          const optionsList: ConversionOptions[] = [];
+
+          for (const filePath of selectedFiles) {
+            const inputFileName = filePath.split(/[\\/]/).pop() || "output";
+            const baseName = inputFileName.replace(/\.[^.]+$/, "");
+            const extension = outputFormat;
+
+            // Auto-generate output path in same directory
+            const dirPath = filePath.substring(0, filePath.lastIndexOf(/[\\/]/.exec(filePath)?.[0] || '/'));
+            const outputPath = `${dirPath}/${baseName}.${extension}`;
+
+            optionsList.push({
+              input_path: filePath,
+              output_format: outputFormat,
+              output_path: outputPath,
+              template_path: templatePath,
+              filters: [],
+              enable_toc: enableToc,
+              enable_citations: enableCitations,
+              numbered_sections: numberedSections,
+              smart_typography: smartTypography,
+              standalone: standalone,
+              bibliography_path: bibliographyFile || undefined,
+              csl_path: cslFile || undefined,
+              metadata_title: metadataTitle || undefined,
+              metadata_author: metadataAuthor || undefined,
+            });
+          }
+
+          // Update all to processing
+          conversionQueue.forEach(item => item.status = "processing");
+
+          const results = await invoke<BatchResult[]>("convert_batch", { optionsList });
+
+          // Update queue with results
+          results.forEach((result, index) => {
+            conversionQueue[index].status = result.success ? "success" : "error";
+            conversionQueue[index].message = result.message;
+          });
+
+          const successCount = results.filter(r => r.success).length;
+          conversionResult = `Batch conversion complete: ${successCount}/${results.length} successful`;
+        }
       }
     } catch (err) {
       error = `Conversion failed: ${err}`;
@@ -373,10 +489,20 @@
     <label for="format">Output Format:</label>
     <select id="format" bind:value={outputFormat}>
       <option value="html">HTML</option>
-      <option value="pdf">PDF (requires LaTeX)</option>
+      <option value="pdf">PDF</option>
       <option value="docx">DOCX (Word)</option>
     </select>
   </div>
+
+  {#if outputFormat === "pdf"}
+    <div class="option-group">
+      <label for="pdfEngine">PDF Engine:</label>
+      <select id="pdfEngine" bind:value={pdfEngine}>
+        <option value="pandoc">Pandoc (requires LaTeX)</option>
+        <option value="typst">Typst (native, faster)</option>
+      </select>
+    </div>
+  {/if}
 
   {#if (outputFormat === "html" || outputFormat === "pdf") && availableTemplates.length > 0}
     <div class="option-group">
@@ -390,22 +516,62 @@
     </div>
   {/if}
 
-  <div class="checkbox-group">
-    <label>
-      <input type="checkbox" bind:checked={enableToc} />
-      <span>Table of Contents (--toc)</span>
-    </label>
-    
-    <label>
-      <input type="checkbox" bind:checked={enableCitations} />
-      <span>Citations (--citeproc)</span>
-    </label>
-    
-    <label>
-      <input type="checkbox" bind:checked={numberedSections} />
-      <span>Numbered Sections (-N)</span>
-    </label>
-  </div>
+  {#if outputFormat !== "pdf" || pdfEngine === "pandoc"}
+    <div class="checkbox-group">
+      <label>
+        <input type="checkbox" bind:checked={enableToc} />
+        <span>Table of Contents (--toc)</span>
+      </label>
+      
+      <label>
+        <input type="checkbox" bind:checked={enableCitations} />
+        <span>Citations (--citeproc)</span>
+      </label>
+      
+      <label>
+        <input type="checkbox" bind:checked={numberedSections} />
+        <span>Numbered Sections (-N)</span>
+      </label>
+
+      <label>
+        <input type="checkbox" bind:checked={smartTypography} />
+        <span>Smart Typography (--smart)</span>
+      </label>
+
+      <label>
+        <input type="checkbox" bind:checked={standalone} />
+        <span>Standalone Mode (-s)</span>
+      </label>
+    </div>
+
+    {#if enableCitations}
+      <div class="option-group">
+        <label for="bibliography">Bibliography File (.bib):</label>
+        <div class="file-input-group">
+          <input type="text" id="bibliography" value={bibliographyFile} readonly placeholder="No file selected" />
+          <button type="button" onclick={selectBibliography} class="file-button">Browse</button>
+        </div>
+      </div>
+
+      <div class="option-group">
+        <label for="csl">CSL Style (.csl) - optional:</label>
+        <div class="file-input-group">
+          <input type="text" id="csl" value={cslFile} readonly placeholder="No file selected" />
+          <button type="button" onclick={selectCSL} class="file-button">Browse</button>
+        </div>
+      </div>
+    {/if}
+
+    <div class="option-group">
+      <label for="title">Document Title (optional):</label>
+      <input type="text" id="title" bind:value={metadataTitle} placeholder="Enter title" />
+    </div>
+
+    <div class="option-group">
+      <label for="author">Author Name (optional):</label>
+      <input type="text" id="author" bind:value={metadataAuthor} placeholder="Enter author" />
+    </div>
+  {/if}
 
   <button
     class="convert-button"
@@ -414,6 +580,21 @@
   >
     {converting ? "Converting..." : `Convert ${selectedFiles.length} File${selectedFiles.length !== 1 ? 's' : ''}`}
   </button>
+
+  {#if commandPreview}
+    <div class="command-preview">
+      <div class="command-header">
+        <span class="command-title">Command Preview:</span>
+        <button type="button" class="copy-button" onclick={() => navigator.clipboard.writeText(commandPreview || "")}>
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+          </svg>
+          Copy
+        </button>
+      </div>
+      <code class="command-text">{commandPreview}</code>
+    </div>
+  {/if}
 </div>
 
 {#if error}
@@ -438,7 +619,7 @@
   <div class="preview-container">
     <div class="preview-header">
       <h3>HTML Preview</h3>
-      <button class="preview-close" onclick={() => htmlPreview = null}>
+      <button class="preview-close" onclick={() => htmlPreview = null} aria-label="Close preview">
         <svg fill="currentColor" viewBox="0 0 20 20">
           <path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" />
         </svg>
@@ -524,43 +705,6 @@
     font-size: 0.875rem;
     color: #718096;
     margin: 0;
-  }
-
-  .selected-file {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    padding: 1rem;
-    background: white;
-    border-radius: 6px;
-  }
-
-  .file-icon {
-    width: 48px;
-    height: 48px;
-    color: #4299e1;
-    flex-shrink: 0;
-  }
-
-  .file-info {
-    text-align: left;
-    flex: 1;
-    min-width: 0;
-  }
-
-  .file-name {
-    font-weight: 600;
-    color: #2d3748;
-    margin: 0 0 0.25rem;
-  }
-
-  .file-path {
-    font-size: 0.75rem;
-    color: #718096;
-    margin: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .conversion-options {
@@ -846,10 +990,6 @@
     height: 20px;
   }
 
-  .queue-item.pending .status-icon {
-    color: #a0aec0;
-  }
-
   .queue-item.processing .status-icon {
     color: #4299e1;
   }
@@ -884,6 +1024,87 @@
 
   .animate-spin {
     animation: spin 1s linear infinite;
+  }
+
+  .file-input-group {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .file-input-group input {
+    flex: 1;
+    padding: 0.5rem;
+    border: 1px solid #e2e8f0;
+    border-radius: 4px;
+    font-size: 0.875rem;
+  }
+
+  .file-button {
+    padding: 0.5rem 1rem;
+    background: #4299e1;
+    color: white;
+    border: none;
+    border-radius: 4px;
+    font-size: 0.875rem;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+
+  .file-button:hover {
+    background: #3182ce;
+  }
+
+  .command-preview {
+    margin-top: 1rem;
+    padding: 1rem;
+    background: #1a202c;
+    border-radius: 6px;
+    font-family: 'Monaco', 'Courier New', monospace;
+  }
+
+  .command-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.5rem;
+  }
+
+  .command-title {
+    font-size: 0.75rem;
+    color: #a0aec0;
+    text-transform: uppercase;
+    font-weight: 600;
+  }
+
+  .copy-button {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.5rem;
+    background: #2d3748;
+    color: #e2e8f0;
+    border: none;
+    border-radius: 4px;
+    font-size: 0.75rem;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+
+  .copy-button:hover {
+    background: #4a5568;
+  }
+
+  .copy-button svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  .command-text {
+    display: block;
+    color: #68d391;
+    font-size: 0.875rem;
+    white-space: pre-wrap;
+    word-break: break-all;
   }
 
 </style>

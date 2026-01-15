@@ -1,11 +1,12 @@
 mod errors;
 mod pandoc_handler;
 mod template_manager;
+mod typst_handler;
 
 use errors::LesnyResult;
 use pandoc_handler::{BatchConversionResult, ConversionOptions, PandocHandler};
 use template_manager::{Template, TemplateManager, TemplateType};
-use tauri::Manager;
+use typst_handler::{BatchTypstResult, TypstConversionOptions, TypstHandler};
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
@@ -35,6 +36,13 @@ fn convert_document(options: ConversionOptions) -> LesnyResult<String> {
 #[tauri::command]
 fn convert_batch(options_list: Vec<ConversionOptions>) -> Vec<BatchConversionResult> {
     PandocHandler::convert_batch(options_list)
+}
+
+/// Get command preview
+#[tauri::command]
+fn preview_pandoc_command(options: ConversionOptions) -> LesnyResult<String> {
+    let pandoc_path = PandocHandler::detect_pandoc()?;
+    Ok(options.preview_command(&pandoc_path))
 }
 
 /// List templates of a specific type
@@ -84,6 +92,42 @@ fn read_template(
     TemplateManager::read_template(&app, name, template_type)
 }
 
+// Typst Commands
+
+#[tauri::command]
+fn check_typst() -> Result<String, String> {
+    match TypstHandler::new() {
+        Ok(handler) => handler.get_version().map_err(|e| e.to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn detect_typst_path() -> Result<String, String> {
+    typst_handler::detect_typst_path().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn convert_with_typst(options: TypstConversionOptions) -> Result<String, String> {
+    let handler = TypstHandler::new().map_err(|e| e.to_string())?;
+    handler.convert(options).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn convert_batch_typst(conversions: Vec<TypstConversionOptions>) -> Vec<BatchTypstResult> {
+    match TypstHandler::new() {
+        Ok(handler) => handler.convert_batch(conversions),
+        Err(e) => conversions
+            .iter()
+            .map(|opts| BatchTypstResult {
+                file: opts.input_path.clone(),
+                success: false,
+                message: e.to_string(),
+            })
+            .collect(),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -103,11 +147,16 @@ pub fn run() {
             detect_pandoc_path,
             convert_document,
             convert_batch,
+            preview_pandoc_command,
             list_templates,
             save_template,
             get_template_path,
             delete_template,
-            read_template
+            read_template,
+            check_typst,
+            detect_typst_path,
+            convert_with_typst,
+            convert_batch_typst
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

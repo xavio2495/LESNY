@@ -2,7 +2,7 @@ use crate::errors::{LesnyError, LesnyResult};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 /// Template type categorization
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
