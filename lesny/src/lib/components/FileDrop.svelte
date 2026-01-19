@@ -4,7 +4,7 @@
 
   interface ConversionOptions {
     input_path: string;
-    output_format: "html" | "pdf" | "docx";
+    output_format: "html" | "pdf" | "docx" | "latex" | "markdown" | "gfm" | "commonmark" | "rtf" | "odt" | "epub" | "epub3" | "asciidoc" | "rst" | "org" | "mediawiki" | "textile" | "plain" | "pptx" | "beamer" | "revealjs" | "dzslides" | "context" | "man";
     output_path?: string;
     template_path?: string;
     filters: string[];
@@ -34,6 +34,8 @@
   interface QueueItem {
     path: string;
     name: string;
+    outputFormat: typeof outputFormat;
+    options: Omit<ConversionOptions, 'input_path' | 'output_format'>;
     status: "pending" | "processing" | "success" | "error";
     message?: string;
   }
@@ -46,7 +48,7 @@
 
   let selectedFiles = $state<string[]>([]);
   let conversionQueue = $state<QueueItem[]>([]);
-  let outputFormat = $state<"html" | "pdf" | "docx">("html");
+  let outputFormat = $state<"html" | "pdf" | "docx" | "latex" | "markdown" | "gfm" | "commonmark" | "rtf" | "odt" | "epub" | "epub3" | "asciidoc" | "rst" | "org" | "mediawiki" | "textile" | "plain" | "pptx" | "beamer" | "revealjs" | "dzslides" | "context" | "man">("html");
   let pdfEngine = $state<"pandoc" | "typst">("pandoc");
   let enableToc = $state(false);
   let enableCitations = $state(false);
@@ -95,35 +97,117 @@
     selectedTemplate = ""; // Reset selection when format changes
   });
 
+  function addToQueue() {
+    if (selectedFiles.length === 0) {
+      error = "Please select files first";
+      return;
+    }
+
+    // Get template path if selected
+    let templatePath: string | undefined;
+    if (selectedTemplate) {
+      // Template path will be resolved during conversion
+      templatePath = selectedTemplate;
+    }
+
+    const newItems: QueueItem[] = selectedFiles.map(path => ({
+      path,
+      name: path.split(/[\\/]/).pop() || path,
+      outputFormat,
+      options: {
+        template_path: templatePath,
+        filters: [],
+        enable_toc: enableToc,
+        enable_citations: enableCitations,
+        numbered_sections: numberedSections,
+        smart_typography: smartTypography,
+        standalone: standalone,
+        bibliography_path: bibliographyFile || undefined,
+        csl_path: cslFile || undefined,
+        metadata_title: metadataTitle || undefined,
+        metadata_author: metadataAuthor || undefined,
+      },
+      status: "pending" as const,
+    }));
+
+    conversionQueue = [...conversionQueue, ...newItems];
+    selectedFiles = [];
+    error = null;
+  }
+
+  function removeFromQueue(index: number) {
+    conversionQueue = conversionQueue.filter((_, i) => i !== index);
+  }
+
   async function selectFile() {
     try {
       const files = await open({
         multiple: true,
         filters: [
           {
+            name: "All Supported Formats",
+            extensions: [
+              "md", "markdown", "txt",
+              "html", "htm",
+              "tex", "latex",
+              "rst",
+              "org",
+              "docx",
+              "odt",
+              "epub",
+              "textile",
+              "mediawiki",
+              "wiki",
+              "asciidoc",
+              "adoc",
+              "rtf",
+              "docbook",
+              "opml",
+              "man",
+              "fb2",
+              "ipynb",
+              "t2t",
+              "csv",
+              "tsv"
+            ],
+          },
+          {
             name: "Markdown",
             extensions: ["md", "markdown", "txt"],
+          },
+          {
+            name: "HTML",
+            extensions: ["html", "htm"],
+          },
+          {
+            name: "LaTeX",
+            extensions: ["tex", "latex"],
+          },
+          {
+            name: "Word Documents",
+            extensions: ["docx"],
+          },
+          {
+            name: "OpenDocument",
+            extensions: ["odt"],
+          },
+          {
+            name: "EPUB",
+            extensions: ["epub"],
+          },
+          {
+            name: "Other Formats",
+            extensions: ["rst", "org", "textile", "mediawiki", "wiki", "asciidoc", "adoc", "rtf", "docbook", "opml", "man", "fb2", "ipynb", "t2t", "csv", "tsv"],
           },
         ],
       });
 
       if (files && Array.isArray(files)) {
         selectedFiles = files as string[];
-        conversionQueue = files.map(path => ({
-          path,
-          name: path.split(/[\\/]/).pop() || path,
-          status: "pending" as const,
-        }));
         error = null;
       } else if (files) {
         // Single file selected
-        const filePath = files as string;
-        selectedFiles = [filePath];
-        conversionQueue = [{
-          path: filePath,
-          name: filePath.split(/[\\/]/).pop() || filePath,
-          status: "pending" as const,
-        }];
+        selectedFiles = [files as string];
         error = null;
       }
     } catch (err) {
@@ -157,54 +241,96 @@
     }
   }
 
+  function getFileExtension(format: typeof outputFormat): string {
+    const extensionMap: Record<typeof outputFormat, string> = {
+      html: "html",
+      pdf: "pdf",
+      docx: "docx",
+      latex: "tex",
+      markdown: "md",
+      gfm: "md",
+      commonmark: "md",
+      rtf: "rtf",
+      odt: "odt",
+      epub: "epub",
+      epub3: "epub",
+      asciidoc: "asciidoc",
+      rst: "rst",
+      org: "org",
+      mediawiki: "mediawiki",
+      textile: "textile",
+      plain: "txt",
+      pptx: "pptx",
+      beamer: "tex",
+      revealjs: "html",
+      dzslides: "html",
+      context: "tex",
+      man: "1",
+    };
+    return extensionMap[format] || format;
+  }
+
   async function convertDocument() {
-    if (selectedFiles.length === 0) {
-      error = "Please select files first";
+    if (conversionQueue.length === 0) {
+      error = "No files in conversion queue";
       return;
     }
 
     converting = true;
     conversionResult = null;
     htmlPreview = null;
+    commandPreview = null;
     error = null;
 
     try {
-      // Single file conversion with preview support
-      if (selectedFiles.length === 1) {
-        const filePath = selectedFiles[0];
+      // Process all items in queue
+      for (let i = 0; i < conversionQueue.length; i++) {
+        const item = conversionQueue[i];
+        
+        if (item.status !== "pending") continue;
+
+        const filePath = item.path;
+        const itemOutputFormat = item.outputFormat;
         let outputPath: string | undefined;
 
-        // For PDF/DOCX, prompt for save location
-        if (outputFormat === "pdf" || outputFormat === "docx") {
+        // For non-HTML formats, determine output path
+        if (itemOutputFormat !== "html") {
           const inputFileName = filePath.split(/[\\/]/).pop() || "output";
           const baseName = inputFileName.replace(/\.[^.]+$/, "");
-          const extension = outputFormat;
+          const extension = getFileExtension(itemOutputFormat);
 
-          const savePath = await save({
-            defaultPath: `${baseName}.${extension}`,
-            filters: [
-              {
-                name: outputFormat.toUpperCase(),
-                extensions: [extension],
-              },
-            ],
-          });
+          // For single file, prompt for save location; for batch, auto-save
+          if (conversionQueue.length === 1) {
+            const savePath = await save({
+              defaultPath: `${baseName}.${extension}`,
+              filters: [
+                {
+                  name: itemOutputFormat.toUpperCase(),
+                  extensions: [extension],
+                },
+              ],
+            });
 
-          if (!savePath) {
-            converting = false;
-            return;
+            if (!savePath) {
+              converting = false;
+              return;
+            }
+
+            outputPath = savePath;
+          } else {
+            // Auto-generate output path in same directory
+            const dirPath = filePath.substring(0, filePath.lastIndexOf(/[\\/]/.exec(filePath)?.[0] || '/'));
+            outputPath = `${dirPath}/${baseName}.${extension}`;
           }
-
-          outputPath = savePath;
         }
 
         // Get template path if selected
         let templatePath: string | undefined;
-        if (selectedTemplate) {
+        if (item.options.template_path) {
           try {
-            const templateType = outputFormat === "html" ? "css" : (pdfEngine === "typst" ? "typst" : "latex");
+            const templateType = itemOutputFormat === "html" ? "css" : (pdfEngine === "typst" ? "typst" : "latex");
             templatePath = await invoke<string>("get_template_path", {
-              name: selectedTemplate,
+              name: item.options.template_path,
               templateType,
             });
           } catch (err) {
@@ -213,150 +339,56 @@
         }
 
         // Use Typst for PDF if selected
-        if (outputFormat === "pdf" && pdfEngine === "typst") {
+        if (itemOutputFormat === "pdf" && pdfEngine === "typst") {
           const typstOptions: TypstConversionOptions = {
             input_path: filePath,
             output_path: outputPath,
             template_path: templatePath,
           };
 
-          conversionQueue[0].status = "processing";
+          conversionQueue[i].status = "processing";
           const result = await invoke<string>("convert_with_typst", { options: typstOptions });
-          conversionResult = result;
-          conversionQueue[0].status = "success";
-          conversionQueue[0].message = result;
+          conversionQueue[i].status = "success";
+          conversionQueue[i].message = result;
+
+          if (i === 0) conversionResult = result;
         } else {
           const options: ConversionOptions = {
             input_path: filePath,
-            output_format: outputFormat,
+            output_format: itemOutputFormat,
             output_path: outputPath,
             template_path: templatePath,
-            filters: [],
-            enable_toc: enableToc,
-            enable_citations: enableCitations,
-            numbered_sections: numberedSections,
-            smart_typography: smartTypography,
-            standalone: standalone,
-            bibliography_path: bibliographyFile || undefined,
-            csl_path: cslFile || undefined,
-            metadata_title: metadataTitle || undefined,
-            metadata_author: metadataAuthor || undefined,
+            ...item.options,
           };
 
-          // Generate command preview
-          try {
-            commandPreview = await invoke<string>("preview_pandoc_command", { options });
-          } catch (err) {
-            console.error("Failed to generate command preview:", err);
+          // Generate command preview for first item
+          if (i === 0) {
+            try {
+              commandPreview = await invoke<string>("preview_pandoc_command", { options });
+            } catch (err) {
+              console.error("Failed to generate command preview:", err);
+            }
           }
 
-          conversionQueue[0].status = "processing";
+          conversionQueue[i].status = "processing";
           const result = await invoke<string>("convert_document", { options });
 
           // If HTML and no output path, result is the HTML content
-          if (outputFormat === "html" && !outputPath) {
+          if (itemOutputFormat === "html" && !outputPath && i === 0) {
             htmlPreview = result;
             conversionResult = "HTML preview generated";
           } else {
-            conversionResult = result;
+            if (i === 0) conversionResult = result;
           }
 
-          conversionQueue[0].status = "success";
-          conversionQueue[0].message = result;
+          conversionQueue[i].status = "success";
+          conversionQueue[i].message = result;
         }
-      } else {
-        // Batch conversion - always save to files
-        // Get template path if selected
-        let templatePath: string | undefined;
-        if (selectedTemplate) {
-          try {
-            const templateType = outputFormat === "html" ? "css" : (pdfEngine === "typst" ? "typst" : "latex");
-            templatePath = await invoke<string>("get_template_path", {
-              name: selectedTemplate,
-              templateType,
-            });
-          } catch (err) {
-            console.error("Failed to get template path:", err);
-          }
-        }
+      }
 
-        // Use Typst batch conversion for PDF if selected
-        if (outputFormat === "pdf" && pdfEngine === "typst") {
-          const typstOptionsList: TypstConversionOptions[] = [];
-
-          for (const filePath of selectedFiles) {
-            const inputFileName = filePath.split(/[\\/]/).pop() || "output";
-            const baseName = inputFileName.replace(/\.[^.]+$/, "");
-
-            // Auto-generate output path in same directory
-            const dirPath = filePath.substring(0, filePath.lastIndexOf(/[\\/]/.exec(filePath)?.[0] || '/'));
-            const outputPath = `${dirPath}/${baseName}.pdf`;
-
-            typstOptionsList.push({
-              input_path: filePath,
-              output_path: outputPath,
-              template_path: templatePath,
-            });
-          }
-
-          // Update all to processing
-          conversionQueue.forEach(item => item.status = "processing");
-
-          const results = await invoke<BatchResult[]>("convert_batch_typst", { conversions: typstOptionsList });
-
-          // Update queue with results
-          results.forEach((result, index) => {
-            if (conversionQueue[index]) {
-              conversionQueue[index].status = result.success ? "success" : "error";
-              conversionQueue[index].message = result.message;
-            }
-          });
-
-          conversionResult = `Batch conversion completed: ${results.filter(r => r.success).length}/${results.length} successful`;
-        } else {
-          const optionsList: ConversionOptions[] = [];
-
-          for (const filePath of selectedFiles) {
-            const inputFileName = filePath.split(/[\\/]/).pop() || "output";
-            const baseName = inputFileName.replace(/\.[^.]+$/, "");
-            const extension = outputFormat;
-
-            // Auto-generate output path in same directory
-            const dirPath = filePath.substring(0, filePath.lastIndexOf(/[\\/]/.exec(filePath)?.[0] || '/'));
-            const outputPath = `${dirPath}/${baseName}.${extension}`;
-
-            optionsList.push({
-              input_path: filePath,
-              output_format: outputFormat,
-              output_path: outputPath,
-              template_path: templatePath,
-              filters: [],
-              enable_toc: enableToc,
-              enable_citations: enableCitations,
-              numbered_sections: numberedSections,
-              smart_typography: smartTypography,
-              standalone: standalone,
-              bibliography_path: bibliographyFile || undefined,
-              csl_path: cslFile || undefined,
-              metadata_title: metadataTitle || undefined,
-              metadata_author: metadataAuthor || undefined,
-            });
-          }
-
-          // Update all to processing
-          conversionQueue.forEach(item => item.status = "processing");
-
-          const results = await invoke<BatchResult[]>("convert_batch", { optionsList });
-
-          // Update queue with results
-          results.forEach((result, index) => {
-            conversionQueue[index].status = result.success ? "success" : "error";
-            conversionQueue[index].message = result.message;
-          });
-
-          const successCount = results.filter(r => r.success).length;
-          conversionResult = `Batch conversion complete: ${successCount}/${results.length} successful`;
-        }
+      const successCount = conversionQueue.filter(item => item.status === "success").length;
+      if (conversionQueue.length > 1) {
+        conversionResult = `Batch conversion completed: ${successCount}/${conversionQueue.length} successful`;
       }
     } catch (err) {
       error = `Conversion failed: ${err}`;
@@ -388,10 +420,32 @@
 
     if (event.dataTransfer?.files && event.dataTransfer.files.length > 0) {
       const droppedFiles: string[] = [];
+      const supportedExtensions = [
+        '.md', '.markdown', '.txt',
+        '.html', '.htm',
+        '.tex', '.latex',
+        '.rst',
+        '.org',
+        '.docx',
+        '.odt',
+        '.epub',
+        '.textile',
+        '.mediawiki', '.wiki',
+        '.asciidoc', '.adoc',
+        '.rtf',
+        '.docbook',
+        '.opml',
+        '.man',
+        '.fb2',
+        '.ipynb',
+        '.t2t',
+        '.csv', '.tsv'
+      ];
       
       for (let i = 0; i < event.dataTransfer.files.length; i++) {
         const file = event.dataTransfer.files[i];
-        if (file.name.endsWith('.md') || file.name.endsWith('.markdown') || file.name.endsWith('.txt')) {
+        const fileName = file.name.toLowerCase();
+        if (supportedExtensions.some(ext => fileName.endsWith(ext))) {
           // @ts-ignore - File path is available in Tauri context
           droppedFiles.push(file.path);
         }
@@ -399,14 +453,9 @@
 
       if (droppedFiles.length > 0) {
         selectedFiles = droppedFiles;
-        conversionQueue = droppedFiles.map(path => ({
-          path,
-          name: path.split(/[\\/]/).pop() || path,
-          status: "pending" as const,
-        }));
         error = null;
       } else {
-        error = "Please drop Markdown files (.md, .markdown, or .txt)";
+        error = "Please drop supported files (see file picker for full list)";
       }
     }
   }
@@ -438,8 +487,8 @@
       <svg class="upload-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
       </svg>
-      <p class="prompt-text">Drop Markdown files here or click to browse</p>
-      <p class="prompt-subtext">Supports .md, .markdown, and .txt files • Multiple files supported</p>
+      <p class="prompt-text">Drop files here or click to browse</p>
+      <p class="prompt-subtext">Supports Markdown, HTML, LaTeX, DOCX, EPUB, and many more • Multiple files supported</p>
     </div>
   {/if}
 </div>
@@ -448,30 +497,42 @@
   <div class="conversion-queue">
     <h3>Conversion Queue ({conversionQueue.length} file{conversionQueue.length !== 1 ? 's' : ''})</h3>
     <div class="queue-list">
-      {#each conversionQueue as item}
+      {#each conversionQueue as item, index}
         <div class="queue-item" class:success={item.status === 'success'} class:error={item.status === 'error'} class:processing={item.status === 'processing'}>
           <div class="queue-item-header">
-            <span class="queue-item-name">{item.name}</span>
-            <span class="queue-item-status">
+            <div class="queue-item-info">
+              <span class="queue-item-name">{item.name}</span>
+              <span class="queue-item-format">→ {item.outputFormat.toUpperCase()}</span>
+            </div>
+            <div class="queue-item-actions">
               {#if item.status === 'pending'}
-                <svg class="status-icon" fill="currentColor" viewBox="0 0 20 20">
-                  <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clip-rule="evenodd" />
-                </svg>
-              {:else if item.status === 'processing'}
-                <svg class="status-icon animate-spin" fill="none" viewBox="0 0 24 24">
-                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                </svg>
-              {:else if item.status === 'success'}
-                <svg class="status-icon" fill="currentColor" viewBox="0 0 20 20">
-                  <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" />
-                </svg>
-              {:else if item.status === 'error'}
-                <svg class="status-icon" fill="currentColor" viewBox="0 0 20 20">
-                  <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" />
-                </svg>
+                <button class="remove-button" onclick={() => removeFromQueue(index)} aria-label="Remove from queue">
+                  <svg fill="currentColor" viewBox="0 0 20 20">
+                    <path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" />
+                  </svg>
+                </button>
               {/if}
-            </span>
+              <span class="queue-item-status">
+                {#if item.status === 'pending'}
+                  <svg class="status-icon" fill="currentColor" viewBox="0 0 20 20">
+                    <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clip-rule="evenodd" />
+                  </svg>
+                {:else if item.status === 'processing'}
+                  <svg class="status-icon animate-spin" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                  </svg>
+                {:else if item.status === 'success'}
+                  <svg class="status-icon" fill="currentColor" viewBox="0 0 20 20">
+                    <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" />
+                  </svg>
+                {:else if item.status === 'error'}
+                  <svg class="status-icon" fill="currentColor" viewBox="0 0 20 20">
+                    <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" />
+                  </svg>
+                {/if}
+              </span>
+            </div>
           </div>
           {#if item.message}
             <p class="queue-item-message">{item.message}</p>
@@ -488,9 +549,39 @@
   <div class="option-group">
     <label for="format">Output Format:</label>
     <select id="format" bind:value={outputFormat}>
-      <option value="html">HTML</option>
-      <option value="pdf">PDF</option>
-      <option value="docx">DOCX (Word)</option>
+      <optgroup label="Documents">
+        <option value="html">HTML</option>
+        <option value="pdf">PDF</option>
+        <option value="docx">Word (DOCX)</option>
+        <option value="odt">OpenDocument (ODT)</option>
+        <option value="rtf">Rich Text Format (RTF)</option>
+      </optgroup>
+      <optgroup label="Markup Languages">
+        <option value="latex">LaTeX</option>
+        <option value="markdown">Markdown</option>
+        <option value="gfm">GitHub Flavored Markdown</option>
+        <option value="commonmark">CommonMark</option>
+        <option value="asciidoc">AsciiDoc</option>
+        <option value="rst">reStructuredText</option>
+        <option value="org">Org-mode</option>
+        <option value="mediawiki">MediaWiki</option>
+        <option value="textile">Textile</option>
+        <option value="context">ConTeXt</option>
+      </optgroup>
+      <optgroup label="Presentations">
+        <option value="pptx">PowerPoint (PPTX)</option>
+        <option value="beamer">Beamer (PDF Slides)</option>
+        <option value="revealjs">Reveal.js (HTML Slides)</option>
+        <option value="dzslides">DZSlides (HTML Slides)</option>
+      </optgroup>
+      <optgroup label="eBooks">
+        <option value="epub">EPUB</option>
+        <option value="epub3">EPUB3</option>
+      </optgroup>
+      <optgroup label="Other">
+        <option value="plain">Plain Text</option>
+        <option value="man">Man Page</option>
+      </optgroup>
     </select>
   </div>
 
@@ -573,13 +664,23 @@
     </div>
   {/if}
 
-  <button
-    class="convert-button"
-    onclick={convertDocument}
-    disabled={selectedFiles.length === 0 || converting}
-  >
-    {converting ? "Converting..." : `Convert ${selectedFiles.length} File${selectedFiles.length !== 1 ? 's' : ''}`}
-  </button>
+  <div class="button-group">
+    <button
+      class="add-queue-button"
+      onclick={addToQueue}
+      disabled={selectedFiles.length === 0}
+    >
+      Add to Queue ({selectedFiles.length} file{selectedFiles.length !== 1 ? 's' : ''})
+    </button>
+
+    <button
+      class="convert-button"
+      onclick={convertDocument}
+      disabled={conversionQueue.length === 0 || converting}
+    >
+      {converting ? "Converting..." : `Convert Queue (${conversionQueue.length} file${conversionQueue.length !== 1 ? 's' : ''})`}
+    </button>
+  </div>
 
   {#if commandPreview}
     <div class="command-preview">
@@ -983,6 +1084,67 @@
   .queue-item-status {
     display: flex;
     align-items: center;
+  }
+
+  .queue-item-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .queue-item-info {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .queue-item-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .queue-item-format {
+    font-size: 0.75rem;
+    padding: 0.125rem 0.5rem;
+    background: #4299e1;
+    color: white;
+    border-radius: 9999px;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+
+  .queue-item-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .remove-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    background: transparent;
+    border: none;
+    color: #a0aec0;
+    cursor: pointer;
+    border-radius: 4px;
+    transition: all 0.2s;
+  }
+
+  .remove-button:hover {
+    background: #fed7d7;
+    color: #c53030;
+  }
+
+  .remove-button svg {
+    width: 16px;
+    height: 16px;
   }
 
   .status-icon {

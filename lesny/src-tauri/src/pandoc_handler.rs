@@ -11,6 +11,31 @@ pub enum OutputFormat {
     Html,
     Pdf,
     Docx,
+    Latex,
+    Markdown,
+    #[serde(rename = "gfm")]
+    Gfm,
+    #[serde(rename = "commonmark")]
+    CommonMark,
+    Rtf,
+    Odt,
+    Epub,
+    #[serde(rename = "epub3")]
+    Epub3,
+    Asciidoc,
+    Rst,
+    Org,
+    Mediawiki,
+    Textile,
+    Plain,
+    Pptx,
+    Beamer,
+    #[serde(rename = "revealjs")]
+    RevealJs,
+    #[serde(rename = "dzslides")]
+    DzSlides,
+    Context,
+    Man,
 }
 
 impl OutputFormat {
@@ -21,6 +46,26 @@ impl OutputFormat {
             OutputFormat::Html => "html",
             OutputFormat::Pdf => "pdf",
             OutputFormat::Docx => "docx",
+            OutputFormat::Latex => "tex",
+            OutputFormat::Markdown => "md",
+            OutputFormat::Gfm => "md",
+            OutputFormat::CommonMark => "md",
+            OutputFormat::Rtf => "rtf",
+            OutputFormat::Odt => "odt",
+            OutputFormat::Epub => "epub",
+            OutputFormat::Epub3 => "epub",
+            OutputFormat::Asciidoc => "asciidoc",
+            OutputFormat::Rst => "rst",
+            OutputFormat::Org => "org",
+            OutputFormat::Mediawiki => "mediawiki",
+            OutputFormat::Textile => "textile",
+            OutputFormat::Plain => "txt",
+            OutputFormat::Pptx => "pptx",
+            OutputFormat::Beamer => "tex",
+            OutputFormat::RevealJs => "html",
+            OutputFormat::DzSlides => "html",
+            OutputFormat::Context => "tex",
+            OutputFormat::Man => "1",
         }
     }
 
@@ -30,6 +75,55 @@ impl OutputFormat {
             OutputFormat::Html => "html",
             OutputFormat::Pdf => "pdf",
             OutputFormat::Docx => "docx",
+            OutputFormat::Latex => "latex",
+            OutputFormat::Markdown => "markdown",
+            OutputFormat::Gfm => "gfm",
+            OutputFormat::CommonMark => "commonmark",
+            OutputFormat::Rtf => "rtf",
+            OutputFormat::Odt => "odt",
+            OutputFormat::Epub => "epub",
+            OutputFormat::Epub3 => "epub3",
+            OutputFormat::Asciidoc => "asciidoc",
+            OutputFormat::Rst => "rst",
+            OutputFormat::Org => "org",
+            OutputFormat::Mediawiki => "mediawiki",
+            OutputFormat::Textile => "textile",
+            OutputFormat::Plain => "plain",
+            OutputFormat::Pptx => "pptx",
+            OutputFormat::Beamer => "beamer",
+            OutputFormat::RevealJs => "revealjs",
+            OutputFormat::DzSlides => "dzslides",
+            OutputFormat::Context => "context",
+            OutputFormat::Man => "man",
+        }
+    }
+
+    /// Get a human-readable label for the format
+    pub fn label(&self) -> &str {
+        match self {
+            OutputFormat::Html => "HTML",
+            OutputFormat::Pdf => "PDF",
+            OutputFormat::Docx => "Word (DOCX)",
+            OutputFormat::Latex => "LaTeX",
+            OutputFormat::Markdown => "Markdown",
+            OutputFormat::Gfm => "GitHub Flavored Markdown",
+            OutputFormat::CommonMark => "CommonMark",
+            OutputFormat::Rtf => "Rich Text Format (RTF)",
+            OutputFormat::Odt => "OpenDocument (ODT)",
+            OutputFormat::Epub => "EPUB (eBook)",
+            OutputFormat::Epub3 => "EPUB3 (eBook)",
+            OutputFormat::Asciidoc => "AsciiDoc",
+            OutputFormat::Rst => "reStructuredText",
+            OutputFormat::Org => "Org-mode",
+            OutputFormat::Mediawiki => "MediaWiki",
+            OutputFormat::Textile => "Textile",
+            OutputFormat::Plain => "Plain Text",
+            OutputFormat::Pptx => "PowerPoint (PPTX)",
+            OutputFormat::Beamer => "Beamer (PDF Slides)",
+            OutputFormat::RevealJs => "Reveal.js (HTML Slides)",
+            OutputFormat::DzSlides => "DZSlides (HTML Slides)",
+            OutputFormat::Context => "ConTeXt",
+            OutputFormat::Man => "Man Page",
         }
     }
 }
@@ -82,10 +176,18 @@ impl ConversionOptions {
         let mut args = vec![
             self.input_path.clone(),
             "-f".to_string(),
-            "markdown".to_string(),
-            "-t".to_string(),
-            self.output_format.pandoc_format().to_string(),
         ];
+
+        // Add smart typography extension to input format if enabled
+        let input_format = if self.smart_typography {
+            "markdown+smart".to_string()
+        } else {
+            "markdown".to_string()
+        };
+        args.push(input_format);
+
+        args.push("-t".to_string());
+        args.push(self.output_format.pandoc_format().to_string());
 
         // Set output file
         if let Some(output) = &self.output_path {
@@ -106,11 +208,6 @@ impl ConversionOptions {
         // Numbered sections
         if self.numbered_sections {
             args.push("-N".to_string());
-        }
-
-        // Smart typography
-        if self.smart_typography {
-            args.push("--smart".to_string());
         }
 
         // Standalone mode
