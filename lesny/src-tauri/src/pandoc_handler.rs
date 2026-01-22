@@ -99,6 +99,7 @@ impl OutputFormat {
     }
 
     /// Get a human-readable label for the format
+    #[allow(dead_code)]
     pub fn label(&self) -> &str {
         match self {
             OutputFormat::Html => "HTML",
@@ -355,6 +356,159 @@ impl PandocHandler {
                 }
             })
             .collect()
+    }
+
+    /// Detect Pandoc input format from file extension
+    fn detect_input_format(path: &PathBuf) -> LesnyResult<String> {
+        let extension = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|s| s.to_lowercase())
+            .ok_or_else(|| LesnyError::FileSystemError(
+                "Unable to determine file extension".to_string()
+            ))?;
+
+        let format = match extension.as_str() {
+            // Markdown variants
+            "md" | "markdown" | "mdown" | "mkd" | "mkdn" => "markdown",
+            
+            // HTML
+            "html" | "htm" => "html",
+            
+            // LaTeX
+            "tex" | "latex" => "latex",
+            
+            // Word/Office
+            "docx" => "docx",
+            "odt" => "odt",
+            
+            // eBooks
+            "epub" => "epub",
+            
+            // Markup languages
+            "rst" | "rest" => "rst",
+            "org" => "org",
+            "textile" => "textile",
+            "mediawiki" | "wiki" => "mediawiki",
+            "asciidoc" | "adoc" | "asc" => "asciidoc",
+            "rtf" => "rtf",
+            
+            // Documentation
+            "docbook" | "dbk" => "docbook",
+            "opml" => "opml",
+            "man" => "man",
+            
+            // Other
+            "fb2" => "fb2",
+            "ipynb" => "ipynb",
+            "t2t" => "t2t",
+            "csv" => "csv",
+            "tsv" => "tsv",
+            
+            _ => return Err(LesnyError::FileSystemError(
+                format!("Unsupported file format: .{}", extension)
+            )),
+        };
+
+        Ok(format.to_string())
+    }
+
+    /// Generate HTML preview for a file without saving to disk
+    /// Always converts to HTML for universal preview rendering
+    pub fn generate_preview(options: &ConversionOptions) -> LesnyResult<String> {
+        // Validate input file exists
+        let input = PathBuf::from(&options.input_path);
+        if !input.exists() {
+            return Err(LesnyError::FileSystemError(format!(
+                "Input file not found: {}",
+                options.input_path
+            )));
+        }
+
+        // Detect input format from file extension
+        let input_format = Self::detect_input_format(&input)?;
+
+        // Build args for HTML conversion (always standalone for preview)
+        let mut args = vec![
+            options.input_path.clone(),
+            "-f".to_string(),
+        ];
+
+        // Add smart typography extension for markdown formats if enabled
+        let format_with_extensions = if options.smart_typography && 
+            (input_format.starts_with("markdown") || input_format == "gfm" || input_format == "commonmark") {
+            format!("{}+smart", input_format)
+        } else {
+            input_format
+        };
+        args.push(format_with_extensions);
+
+        args.push("-t".to_string());
+        args.push("html".to_string());
+
+        // Always standalone for preview (includes CSS and proper HTML structure)
+        args.push("-s".to_string());
+
+        // Apply same options as conversion (for accurate preview)
+        if options.enable_toc {
+            args.push("--toc".to_string());
+        }
+
+        if options.enable_citations {
+            args.push("--citeproc".to_string());
+        }
+
+        if options.numbered_sections {
+            args.push("-N".to_string());
+        }
+
+        if let Some(bib) = &options.bibliography_path {
+            args.push("--bibliography".to_string());
+            args.push(bib.clone());
+        }
+
+        if let Some(csl) = &options.csl_path {
+            args.push("--csl".to_string());
+            args.push(csl.clone());
+        }
+
+        if let Some(title) = &options.metadata_title {
+            args.push("-M".to_string());
+            args.push(format!("title={}", title));
+        }
+
+        if let Some(author) = &options.metadata_author {
+            args.push("-M".to_string());
+            args.push(format!("author={}", author));
+        }
+
+        // Use template if converting to HTML format and template is specified
+        if matches!(options.output_format, OutputFormat::Html) {
+            if let Some(template) = &options.template_path {
+                args.push("--template".to_string());
+                args.push(template.clone());
+            }
+        }
+
+        // Set resource path for images
+        if let Some(parent) = PathBuf::from(&options.input_path).parent() {
+            args.push("--resource-path".to_string());
+            args.push(parent.to_string_lossy().to_string());
+        }
+
+        // Execute Pandoc and capture HTML output
+        let output = Command::new("pandoc")
+            .args(&args)
+            .output()
+            .map_err(|e| LesnyError::PandocExecutionFailed(e.to_string()))?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(LesnyError::PandocExecutionFailed(stderr.to_string()));
+        }
+
+        // Return HTML content as string
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
 }
 

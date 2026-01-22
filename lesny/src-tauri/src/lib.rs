@@ -45,6 +45,12 @@ fn preview_pandoc_command(options: ConversionOptions) -> LesnyResult<String> {
     Ok(options.preview_command(&pandoc_path))
 }
 
+/// Generate HTML preview for a file without saving
+#[tauri::command]
+fn generate_preview(options: ConversionOptions) -> LesnyResult<String> {
+    PandocHandler::generate_preview(&options)
+}
+
 /// List templates of a specific type
 #[tauri::command]
 fn list_templates(app: tauri::AppHandle, template_type: TemplateType) -> LesnyResult<Vec<Template>> {
@@ -148,6 +154,7 @@ pub fn run() {
             convert_document,
             convert_batch,
             preview_pandoc_command,
+            generate_preview,
             list_templates,
             save_template,
             get_template_path,

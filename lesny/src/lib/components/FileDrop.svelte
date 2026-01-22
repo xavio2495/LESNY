@@ -68,6 +68,15 @@
   let error = $state<string | null>(null);
   let isDragging = $state(false);
 
+  // Live preview state
+  let showPreview = $state(true);
+  let previewHtml = $state<string[]>([]);
+  let currentPreviewIndex = $state(0);
+  let previewLoading = $state(false);
+  let isGeneratingPreview = $state(false);
+  let previewError = $state<string | null>(null);
+  let previewDebounceTimer: number | null = null;
+
   // Load templates when output format changes
   async function loadTemplates() {
     if (outputFormat === "html") {
@@ -138,6 +147,104 @@
   function removeFromQueue(index: number) {
     conversionQueue = conversionQueue.filter((_, i) => i !== index);
   }
+
+  // Generate preview for all selected files
+  async function generatePreviews() {
+    if (selectedFiles.length === 0) {
+      previewHtml = [];
+      previewError = null;
+      return;
+    }
+
+    previewLoading = true;
+    previewError = null;
+
+    try {
+      const previews: string[] = [];
+
+      for (const filePath of selectedFiles) {
+        try {
+          // Build options for preview (always HTML output for universal preview)
+          let templatePath: string | undefined;
+          if (selectedTemplate && outputFormat === "html") {
+            // Resolve template path for HTML previews
+            const templates = await invoke<Template[]>("list_templates", {
+              templateType: "css",
+            });
+            const template = templates.find((t) => t.name === selectedTemplate);
+            templatePath = template?.path;
+          }
+
+          const options: ConversionOptions = {
+            input_path: filePath,
+            output_format: "html", // Always preview as HTML
+            template_path: templatePath,
+            filters: [],
+            enable_toc: enableToc,
+            enable_citations: enableCitations,
+            numbered_sections: numberedSections,
+            smart_typography: smartTypography,
+            standalone: standalone,
+            bibliography_path: bibliographyFile || undefined,
+            csl_path: cslFile || undefined,
+            metadata_title: metadataTitle || undefined,
+            metadata_author: metadataAuthor || undefined,
+          };
+
+          const html = await invoke<string>("generate_preview", { options });
+          previews.push(html);
+        } catch (err) {
+          console.error(`Failed to generate preview for ${filePath}:`, err);
+          previews.push(`<div class="preview-error">
+            <h3>Preview Error</h3>
+            <p>${String(err)}</p>
+          </div>`);
+        }
+      }
+
+      previewHtml = previews;
+      currentPreviewIndex = 0;
+    } catch (err) {
+      previewError = err instanceof Error ? err.message : String(err);
+    } finally {
+      previewLoading = false;
+    }
+  }
+
+  // Debounced preview generation
+  function schedulePreviewUpdate() {
+    if (previewDebounceTimer !== null) {
+      clearTimeout(previewDebounceTimer);
+    }
+    previewDebounceTimer = setTimeout(() => {
+      generatePreviews();
+    }, 300) as unknown as number;
+  }
+
+  // Manual refresh preview
+  function refreshPreview() {
+    generatePreviews();
+  }
+
+  // Navigate carousel
+  function nextPreview() {
+    if (currentPreviewIndex < previewHtml.length - 1) {
+      currentPreviewIndex++;
+    }
+  }
+
+  function previousPreview() {
+    if (currentPreviewIndex > 0) {
+      currentPreviewIndex--;
+    }
+  }
+
+  // Auto-update preview when options change
+  $effect(() => {
+    if (selectedFiles.length > 0 && showPreview) {
+      schedulePreviewUpdate();
+    }
+  });
 
   async function selectFile() {
     try {
@@ -461,42 +568,143 @@
   }
 </script>
 
-<div
-  class="file-drop-zone"
-  class:dragging={isDragging}
-  ondragover={handleDragOver}
-  ondragleave={handleDragLeave}
-  ondrop={handleDrop}
-  role="button"
-  tabindex="0"
-  onclick={selectFile}
-  onkeypress={(e) => e.key === 'Enter' && selectFile()}
->
-  {#if selectedFiles.length > 0}
-    <div class="selected-files">
-      <svg class="files-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-      </svg>
-      <div class="files-info">
-        <p class="files-count">{selectedFiles.length} file{selectedFiles.length !== 1 ? 's' : ''} selected</p>
-        <p class="files-hint">Click to change selection</p>
+<div class="app-layout">
+  <!-- Top Section: File Input + Live Preview (Side by Side) -->
+  <div class="input-preview-container">
+    <!-- File Drop Zone -->
+    <div class="file-input-section">
+      <div
+        class="file-drop-zone"
+        class:dragging={isDragging}
+        ondragover={handleDragOver}
+        ondragleave={handleDragLeave}
+        ondrop={handleDrop}
+        role="button"
+        tabindex="0"
+        onclick={selectFile}
+        onkeypress={(e) => e.key === 'Enter' && selectFile()}
+      >
+        {#if selectedFiles.length > 0}
+          <div class="selected-files">
+            <svg class="files-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+            <div class="files-info">
+              <p class="files-count">{selectedFiles.length} file{selectedFiles.length !== 1 ? 's' : ''} selected</p>
+              <p class="files-hint">Click to change selection</p>
+            </div>
+          </div>
+        {:else}
+          <div class="drop-prompt">
+            <svg class="upload-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+            </svg>
+            <p class="prompt-text">Drop files here or click to browse</p>
+            <p class="prompt-subtext">Supports Markdown, HTML, LaTeX, DOCX, EPUB, and many more • Multiple files supported</p>
+          </div>
+        {/if}
       </div>
     </div>
-  {:else}
-    <div class="drop-prompt">
-      <svg class="upload-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-      </svg>
-      <p class="prompt-text">Drop files here or click to browse</p>
-      <p class="prompt-subtext">Supports Markdown, HTML, LaTeX, DOCX, EPUB, and many more • Multiple files supported</p>
-    </div>
-  {/if}
-</div>
 
-{#if conversionQueue.length > 0}
-  <div class="conversion-queue">
-    <h3>Conversion Queue ({conversionQueue.length} file{conversionQueue.length !== 1 ? 's' : ''})</h3>
-    <div class="queue-list">
+    <!-- Live Preview Panel -->
+    {#if selectedFiles.length > 0}
+      <div class="preview-section">
+        <div class="preview-panel-header">
+          <div class="preview-title-section">
+            <h3>Live Preview</h3>
+            {#if previewHtml.length > 1}
+              <span class="preview-counter">{currentPreviewIndex + 1} / {previewHtml.length}</span>
+            {/if}
+          </div>
+          <div class="preview-actions">
+            <button 
+              class="refresh-preview-btn" 
+              onclick={generatePreviews}
+              disabled={isGeneratingPreview}
+              aria-label="Refresh preview"
+            >
+              <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" class:animate-spin={isGeneratingPreview}>
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+            </button>
+            <button class="close-preview-btn" onclick={() => showPreview = false} aria-label="Close preview">
+              <svg fill="currentColor" viewBox="0 0 20 20">
+                <path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        {#if isGeneratingPreview}
+          <div class="preview-loading">
+            <svg class="spinner" fill="none" viewBox="0 0 24 24">
+              <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+              <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+            <p>Generating preview...</p>
+          </div>
+        {:else if previewError}
+          <div class="preview-error">
+            <svg fill="currentColor" viewBox="0 0 20 20">
+              <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd" />
+            </svg>
+            <p class="error-title">Preview Error</p>
+            <p class="error-message">{previewError}</p>
+          </div>
+        {:else if previewHtml.length > 0}
+          {#if previewHtml.length > 1}
+            <div class="preview-carousel-controls">
+              <button 
+                class="carousel-btn prev-btn"
+                onclick={previousPreview}
+                disabled={currentPreviewIndex === 0}
+                aria-label="Previous file"
+              >
+                <svg fill="currentColor" viewBox="0 0 20 20">
+                  <path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clip-rule="evenodd" />
+                </svg>
+              </button>
+              <span class="carousel-indicator">
+                {selectedFiles[currentPreviewIndex]?.split(/[\\\/]/).pop() || ''}
+              </span>
+              <button 
+                class="carousel-btn next-btn"
+                onclick={nextPreview}
+                disabled={currentPreviewIndex === previewHtml.length - 1}
+                aria-label="Next file"
+              >
+                <svg fill="currentColor" viewBox="0 0 20 20">
+                  <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
+                </svg>
+              </button>
+            </div>
+          {/if}
+          <div class="preview-iframe-container">
+            <iframe
+              title="Live preview"
+              srcdoc={previewHtml[currentPreviewIndex]}
+              sandbox="allow-same-origin"
+              class="preview-iframe"
+            ></iframe>
+          </div>
+        {/if}
+      </div>
+    {:else}
+      <div class="preview-placeholder">
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+        </svg>
+        <p>Select files to see live preview</p>
+      </div>
+    {/if}
+  </div>
+
+  <!-- Bottom Section: Conversion Options and Queue -->
+  <div class="options-container">
+    {#if conversionQueue.length > 0}
+      <div class="conversion-queue">
+        <h3>Conversion Queue ({conversionQueue.length} file{conversionQueue.length !== 1 ? 's' : ''})</h3>
+        <div class="queue-list">
       {#each conversionQueue as item, index}
         <div class="queue-item" class:success={item.status === 'success'} class:error={item.status === 'error'} class:processing={item.status === 'processing'}>
           <div class="queue-item-header">
@@ -731,8 +939,276 @@
     </div>
   </div>
 {/if}
+  </div>
+</div>
 
 <style>
+  /* Main Layout */
+  .app-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+    padding: 1rem;
+  }
+
+  /* Input + Preview Section (Top) */
+  .input-preview-container {
+    display: flex;
+    gap: 1.5rem;
+    min-height: 400px;
+  }
+
+  .file-input-section {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .preview-section {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: white;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .preview-placeholder {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: #f7fafc;
+    border: 2px dashed #cbd5e0;
+    border-radius: 8px;
+    padding: 2rem;
+    color: #a0aec0;
+  }
+
+  .preview-placeholder svg {
+    width: 64px;
+    height: 64px;
+    margin-bottom: 1rem;
+  }
+
+  .preview-placeholder p {
+    font-size: 1rem;
+    margin: 0;
+  }
+
+  /* Options Section (Bottom) */
+  .options-container {
+    display: flex;
+    flex-direction: column;
+    gap: 1.5rem;
+  }
+
+  /* Preview Panel */
+  .preview-panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 1rem;
+    border-bottom: 1px solid #e2e8f0;
+    background: #f7fafc;
+  }
+
+  .preview-title-section {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .preview-title-section h3 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    color: #2d3748;
+  }
+
+  .preview-counter {
+    font-size: 0.875rem;
+    color: #718096;
+    background: #e2e8f0;
+    padding: 0.25rem 0.5rem;
+    border-radius: 4px;
+  }
+
+  .preview-actions {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .refresh-preview-btn,
+  .close-preview-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    background: white;
+    border: 1px solid #e2e8f0;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .refresh-preview-btn:hover {
+    background: #4299e1;
+    border-color: #4299e1;
+    color: white;
+  }
+
+  .close-preview-btn:hover {
+    background: #f56565;
+    border-color: #f56565;
+    color: white;
+  }
+
+  .refresh-preview-btn svg,
+  .close-preview-btn svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .refresh-preview-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .refresh-preview-btn:disabled:hover {
+    background: white;
+    color: inherit;
+  }
+
+  /* Preview States */
+  .preview-loading,
+  .preview-error {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem;
+    gap: 1rem;
+  }
+
+  .preview-loading .spinner {
+    width: 48px;
+    height: 48px;
+    color: #4299e1;
+    animation: spin 1s linear infinite;
+  }
+
+  .preview-loading p {
+    margin: 0;
+    color: #718096;
+  }
+
+  .preview-error svg {
+    width: 48px;
+    height: 48px;
+    color: #f56565;
+  }
+
+  .preview-error .error-title {
+    margin: 0;
+    font-weight: 600;
+    color: #c53030;
+  }
+
+  .preview-error .error-message {
+    margin: 0;
+    color: #718096;
+    text-align: center;
+    max-width: 400px;
+  }
+
+  /* Carousel Controls */
+  .preview-carousel-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid #e2e8f0;
+    background: #fafafa;
+  }
+
+  .carousel-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    background: white;
+    border: 1px solid #e2e8f0;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .carousel-btn:hover:not(:disabled) {
+    background: #4299e1;
+    border-color: #4299e1;
+    color: white;
+  }
+
+  .carousel-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  .carousel-btn svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .carousel-indicator {
+    flex: 1;
+    text-align: center;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: #2d3748;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0 1rem;
+  }
+
+  /* Preview iframe */
+  .preview-iframe-container {
+    flex: 1;
+    overflow: hidden;
+    background: white;
+  }
+
+  .preview-iframe {
+    width: 100%;
+    height: 100%;
+    border: none;
+  }
+
+  /* Responsive Layout */
+  @media (max-width: 1024px) {
+    .input-preview-container {
+      flex-direction: column;
+    }
+
+    .file-input-section,
+    .preview-section {
+      max-width: none;
+      min-width: 0;
+    }
+
+    .preview-panel {
+      min-height: 500px;
+    }
+  }
+
   .file-drop-zone {
     border: 2px dashed #cbd5e0;
     border-radius: 8px;
